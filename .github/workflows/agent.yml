@@ -1,0 +1,84 @@
+name: chat
+run-name: chat ${{ inputs.sess }}
+on:
+  workflow_dispatch:
+    inputs:
+      sess:
+        description: session id
+        required: true
+      model:
+        description: model id
+        required: true
+      task:
+        description: message text
+        required: true
+      hist:
+        description: previous turns
+        required: false
+        default: ''
+      mode:
+        description: build or plan
+        required: false
+        default: build
+permissions:
+  contents: write
+concurrency:
+  group: chat-${{ inputs.sess }}
+  cancel-in-progress: false
+jobs:
+  chat:
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    steps:
+      - name: checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      # المشغّل بيتقرا من فرع الباص الأول: لو الوكيل عدّل الملف على main
+      # في لفة قديمة، اللفة الجديدة ماتتكسرش بسببه.
+      - name: restore runner
+        run: |
+          git fetch --depth=1 origin bus || true
+          git checkout origin/bus -- .chat/runner.py || true
+          git reset -q -- .chat || true
+          test -f .chat/runner.py
+
+      - name: setup node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: week key
+        id: wk
+        run: echo "w=$(date +%Y-%V)" >> "$GITHUB_OUTPUT"
+
+      - name: cache opencode
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.chat/npm
+            ~/.cache/opencode
+            ~/.local/share/opencode
+            ~/.local/state/opencode
+          key: chat-oc-v1-${{ steps.wk.outputs.w }}
+          restore-keys: |
+            chat-oc-v1-
+
+      - name: setup engine
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          MODEL: ${{ inputs.model }}
+        run: python3 .chat/runner.py --setup
+
+      - name: run turn
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          SESS: ${{ inputs.sess }}
+          MODEL: ${{ inputs.model }}
+          TASK: ${{ inputs.task }}
+          HIST: ${{ inputs.hist }}
+          MODE: ${{ inputs.mode }}
+        run: python3 .chat/runner.py
